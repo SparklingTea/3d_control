@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 手势控制：视频与滚动测试</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #f0f2f5;
+            margin: 0;
+            padding: 20px;
+            min-height: 2000px; /* 确保页面够长以便滚动 */
+        }
+
+        /* 悬浮控制窗 */
+        .container {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 320px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            padding: 15px;
+            z-index: 9999;
+            text-align: center;
+        }
+
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            height: 200px;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            transform: scaleX(-1); /* 镜像翻转 */
+        }
+
+        video.input_video { display: none; }
+        canvas { width: 100%; height: 100%; object-fit: cover; }
+
+        .status-badge {
+            display: inline-block;
+            margin-top: 10px;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-weight: bold;
+            color: white;
+            background: #95a5a6;
+            font-size: 16px;
+        }
+        
+        .status-scroll { background: #3498db; }
+        .status-play { background: #2ecc71; }
+        .status-pause { background: #e74c3c; }
+
+        /* 页面内容区域 */
+        .content-area {
+            max-width: 800px;
+            margin: 50px auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+        }
+
+        .test-video-container {
+            width: 100%;
+            margin: 20px 0;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        video#mainVideo {
+            width: 100%;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h3>👋 AI 全能控制</h3>
+        <div class="video-wrapper">
+            <video class="input_video"></video>
+            <canvas class="output_canvas" width="320" height="240"></canvas>
+        </div>
+        <div id="status-box" class="status-badge">点击下方按钮启动</div>
+        <button onclick="startCamera()" style="margin-top:10px; padding:8px 16px; cursor:pointer;">开启摄像头</button>
+    </div>
+
+    <div class="content-area">
+        <h1>🎥 视频控制与滚动测试</h1>
+        <p>请确保摄像头已开启，然后尝试以下手势：</p>
+        <ul>
+            <li><strong>✋ 五指张开</strong>：播放视频</li>
+            <li><strong>✊ 握紧拳头</strong>：暂停视频</li>
+            <li><strong>☝️ 食指竖起</strong>：上下滚动页面</li>
+        </ul>
+
+        <div class="test-video-container">
+            <video id="mainVideo" controls loop>
+                <source src="https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4" type="video/mp4">
+                您的浏览器不支持视频播放。
+            </video>
+        </div>
+
+        <h3>👇 向下滑动测试滚动功能</h3>
+        <script>
+            // 生成一些占位文本让页面变长
+            for(let i=0; i<30; i++) {
+                document.write(`<p style="color:#666">测试文本行 ${i+1} ...... 保持食指竖直移动以滚动页面</p>`);
+            }
+        </script>
+    </div>
+
+    <script>
+        const videoElement = document.querySelector('.input_video');
+        const canvasElement = document.querySelector('.output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusBox = document.getElementById('status-box');
+        const mainVideo = document.getElementById('mainVideo');
+
+        // 配置
+        const CONFIG = {
+            videoCooldown: 2000, // 视频操作冷却时间 (毫秒)，防止误触发
+            scrollThrottle: 100, // 滚动刷新间隔
+            scrollBaseSpeed: 15
+        };
+
+        let lastVideoActionTime = 0;
+        let lastScrollTime = 0;
+
+        // 手指状态辅助函数：判断手指是否伸直
+        function getFingersStatus(landmarks) {
+            const status = [];
+            // 1. 大拇指 (简单判断：指尖x < 指关节x，基于右手镜像后逻辑，或者用Y轴简化)
+            // 这里为了通用性，简单判断大拇指指尖是否高于小指根部
+            // 注意：Canvas坐标 Y轴向下为正。越小越高。
+            // 简单逻辑：Thumb Tip y < Pinky MCP y (这在手掌竖直时有效)
+            status.push(landmarks[4].y < landmarks[17].y); 
+
+            // 2. 食指 (8 vs 6)
+            status.push(landmarks[8].y < landmarks[6].y);
+            // 3. 中指 (12 vs 10)
+            status.push(landmarks[12].y < landmarks[10].y);
+            // 4. 无名指 (16 vs 14)
+            status.push(landmarks[16].y < landmarks[14].y);
+            // 5. 小指 (20 vs 18)
+            status.push(landmarks[20].y < landmarks[18].y);
+
+            return status; // 返回 [Thumb, Index, Middle, Ring, Pinky] 的布尔数组
+        }
+
+        function onResults(results) {
+            // 绘制
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 1});
+
+                const now = Date.now();
+                const fingers = getFingersStatus(landmarks);
+                // 统计伸直的手指数量
+                // 过滤掉大拇指的不确定性，主要看食指、中指、无名指、小指
+                // 为了更准，我们统计索引 1-4 (4根手指)
+                const mainFingersUp = [fingers[1], fingers[2], fingers[3], fingers[4]].filter(Boolean).length;
+                const totalFingersUp = fingers.filter(Boolean).length;
+
+                // --- 1. 视频控制逻辑 (优先级最高) ---
+                
+                // ✋ 张开手 (Open Palm): 至少4根手指伸直
+                if (totalFingersUp >= 4) {
+                    if (now - lastVideoActionTime > CONFIG.videoCooldown) {
+                        mainVideo.play();
+                        statusBox.innerText = "▶️ 播放视频";
+                        statusBox.className = "status-badge status-play";
+                        lastVideoActionTime = now;
+                    }
+                    canvasCtx.restore();
+                    return; // 做了视频操作就不做滚动
+                }
+
+                // ✊ 握拳 (Fist): 0根或1根手指伸直 (容错)
+                if (totalFingersUp <= 1 && !fingers[1] && !fingers[2]) { // 确保食指中指是弯曲的
+                    if (now - lastVideoActionTime > CONFIG.videoCooldown) {
+                        mainVideo.pause();
+                        statusBox.innerText = "⏸️ 暂停视频";
+                        statusBox.className = "status-badge status-pause";
+                        lastVideoActionTime = now;
+                    }
+                    canvasCtx.restore();
+                    return;
+                }
+
+                // --- 2. 滚动控制逻辑 ---
+                
+                // ☝️ 只有食指伸直 (Index Up)
+                // 逻辑：食指伸直 AND (中指弯曲 AND 无名指弯曲 AND 小指弯曲)
+                if (fingers[1] && !fingers[2] && !fingers[3] && !fingers[4]) {
+                    
+                    if (now - lastScrollTime > CONFIG.scrollThrottle) {
+                        const indexTip = landmarks[8];
+                        const indexPIP = landmarks[6];
+                        
+                        // 距离计算 (控制速度)
+                        const wrist = landmarks[0];
+                        const middleMCP = landmarks[9];
+                        const dist = Math.sqrt(Math.pow(middleMCP.x - wrist.x, 2) + Math.pow(middleMCP.y - wrist.y, 2));
+                        const speed = Math.max(1, dist * 15) * CONFIG.scrollBaseSpeed;
+
+                        if (indexTip.y < indexPIP.y - 0.03) {
+                            // Up
+                            statusBox.innerText = "⬆️ 向上滚动";
+                            statusBox.className = "status-badge status-scroll";
+                            window.scrollBy({ top: -speed, behavior: 'auto' });
+                            lastScrollTime = now;
+                        } else if (indexTip.y > indexPIP.y + 0.03) {
+                            // Down
+                            statusBox.innerText = "⬇️ 向下滚动";
+                            statusBox.className = "status-badge status-scroll";
+                            window.scrollBy({ top: speed, behavior: 'auto' });
+                            lastScrollTime = now;
+                        } else {
+                            statusBox.innerText = "☝️ 滚动待机";
+                            statusBox.className = "status-badge";
+                        }
+                    }
+                } else {
+                    // 既不是拳头，也不是手掌，也不是单指
+                    // 只有冷却时间过了才显示待机，避免闪烁
+                    if (now - lastVideoActionTime > 1000) {
+                        statusBox.innerText = "✋ 待机中...";
+                        statusBox.className = "status-badge";
+                    }
+                }
+
+            } else {
+                statusBox.innerText = "未检测到手";
+                statusBox.className = "status-badge";
+            }
+            canvasCtx.restore();
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        function startCamera() {
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 320,
+                height: 240
+            });
+            camera.start();
+            statusBox.innerText = "摄像头启动中...";
+        }
+    </script>
+</body>
+</html>

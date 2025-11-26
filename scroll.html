@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 手势滚动控制 (修复版)</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f0f2f5; margin: 0; padding: 20px; min-height: 3000px; }
+        .container {
+            position: fixed; top: 20px; right: 20px; width: 320px;
+            background: white; border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15); padding: 15px; z-index: 9999; text-align: center;
+        }
+        .video-wrapper { position: relative; width: 100%; height: 200px; background: #000; border-radius: 8px; overflow: hidden; transform: scaleX(-1); }
+        video { display: none; }
+        canvas { width: 100%; height: 100%; object-fit: cover; }
+        .btn {
+            background: #007bff; color: white; border: none; padding: 10px 20px;
+            border-radius: 6px; font-size: 16px; cursor: pointer; margin-top: 10px; width: 100%;
+        }
+        .btn:disabled { background: #ccc; cursor: not-allowed; }
+        .status-badge { display: inline-block; padding: 5px 10px; border-radius: 4px; color: white; background: #95a5a6; font-size: 14px; margin-top: 5px;}
+        .status-up { background: #2ecc71; }
+        .status-down { background: #e74c3c; }
+        .log-box { font-size: 12px; color: red; margin-top: 5px; text-align: left; display: none; }
+        .content-placeholder { max-width: 800px; margin: 50px auto; padding: 20px; background: white; }
+    </style>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div class="container">
+        <h3>👋 AI 滚动控制</h3>
+        <div class="video-wrapper">
+            <video class="input_video"></video>
+            <canvas class="output_canvas" width="320" height="240"></canvas>
+        </div>
+        
+        <div><span id="gesture-status" class="status-badge">等待资源加载...</span></div>
+        <div id="error-log" class="log-box"></div>
+        
+        <button id="startBtn" class="btn" disabled onclick="initCamera()">资源加载中...</button>
+    </div>
+
+    <div class="content-placeholder">
+        <h1>使用说明 (重要)</h1>
+        <p style="color:red; font-weight:bold;">⚠️ 如果按钮点击无反应，请检查地址栏！</p>
+        <p>1. 如果地址栏是 <code>file://...</code>，摄像头无法启动。你必须使用本地服务器 (localhost)。</p>
+        <p>2. 如果一直显示“资源加载中”，请检查网络（需要能访问国外 CDN）。</p>
+        <hr>
+        <p>👇 向下滑动查看测试内容 👇</p>
+        <script>
+            for(let i=0; i<50; i++) document.write(`<p>测试行 ${i+1}: 食指向上/向下控制滚动...</p>`);
+        </script>
+    </div>
+
+    <script>
+        const videoElement = document.querySelector('.input_video');
+        const canvasElement = document.querySelector('.output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusSpan = document.getElementById('gesture-status');
+        const startBtn = document.getElementById('startBtn');
+        const errorLog = document.getElementById('error-log');
+
+        let hands = null;
+        let camera = null;
+        let lastScrollTime = 0;
+
+        // 检查环境
+        if (window.location.protocol === 'file:') {
+            showError("错误：请勿直接双击打开 html 文件！<br>现代浏览器禁止 file:// 协议访问摄像头。<br>请使用 VS Code Live Server 或 Python 启动本地服务器 (http://localhost)。");
+        }
+
+        // 监听资源加载
+        window.onload = function() {
+            if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+                showError("依赖库加载失败，请检查网络连接（可能需要翻墙访问 jsdelivr CDN）。");
+                return;
+            }
+            startBtn.innerText = "开启摄像头";
+            startBtn.disabled = false;
+            statusSpan.innerText = "就绪";
+        };
+
+        function showError(msg) {
+            errorLog.innerHTML = msg;
+            errorLog.style.display = 'block';
+            startBtn.disabled = true;
+            startBtn.innerText = "环境错误";
+            startBtn.style.background = "#e74c3c";
+        }
+
+        function initCamera() {
+            startBtn.innerText = "正在启动...";
+            startBtn.disabled = true;
+
+            try {
+                // 初始化 Hands
+                hands = new Hands({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }});
+
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.7,
+                    minTrackingConfidence: 0.5
+                });
+
+                hands.onResults(onResults);
+
+                // 初始化 Camera
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({image: videoElement});
+                    },
+                    width: 320,
+                    height: 240
+                });
+
+                camera.start()
+                    .then(() => {
+                        startBtn.style.display = 'none'; // 成功后隐藏按钮
+                        statusSpan.innerText = "摄像头运行中";
+                    })
+                    .catch(err => {
+                        console.error(err);
+                        showError("摄像头启动失败: " + err.message + "<br>请确保已点击'允许'访问权限。");
+                        startBtn.innerText = "重试";
+                        startBtn.disabled = false;
+                    });
+
+            } catch (e) {
+                showError("初始化异常: " + e.message);
+                console.error(e);
+            }
+        }
+
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 1});
+
+                handleGestures(landmarks);
+            } else {
+                statusSpan.innerText = "未检测到手";
+                statusSpan.className = "status-badge";
+            }
+            canvasCtx.restore();
+        }
+
+        function handleGestures(landmarks) {
+            const indexTip = landmarks[8];
+            const indexPIP = landmarks[6];
+            const wrist = landmarks[0];
+            const middleFingerMCP = landmarks[9];
+
+            // 距离计算
+            const distance = Math.sqrt(Math.pow(middleFingerMCP.x - wrist.x, 2) + Math.pow(middleFingerMCP.y - wrist.y, 2));
+            const speedMultiplier = Math.max(1, (distance * 15)); // 调大了倍率
+
+            const now = Date.now();
+            if (now - lastScrollTime > 100) { // 100ms 防抖
+                const scrollStep = 15 * speedMultiplier;
+
+                if (indexTip.y < indexPIP.y - 0.04) { // 向上
+                    statusSpan.innerText = "⬆️ 向上";
+                    statusSpan.className = "status-badge status-up";
+                    window.scrollBy({ top: -scrollStep, behavior: 'auto' }); // auto 反应更快
+                    lastScrollTime = now;
+                } else if (indexTip.y > indexPIP.y + 0.04) { // 向下
+                    statusSpan.innerText = "⬇️ 向下";
+                    statusSpan.className = "status-badge status-down";
+                    window.scrollBy({ top: scrollStep, behavior: 'auto' });
+                    lastScrollTime = now;
+                } else {
+                    statusSpan.innerText = "✋ 静止";
+                    statusSpan.className = "status-badge";
+                }
+            }
+        }
+    </script>
+</body>
+</html>

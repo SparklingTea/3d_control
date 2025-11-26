@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "AI Gesture Scroller",
+  "version": "1.0",
+  "description": "Using Gestures to Scroll Pages (MediaPipe)",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "On/Off Gesture Control"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": [],
+      "css": ["style.css"]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["lib/*.js"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

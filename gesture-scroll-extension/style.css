@@ -1,0 +1,48 @@
+#gesture-control-overlay {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  width: 200px;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 12px;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+  padding: 10px;
+  z-index: 2147483647; /* 确保在最顶层 */
+  font-family: sans-serif;
+  text-align: center;
+  transition: opacity 0.3s;
+  pointer-events: auto;
+}
+
+#gesture-control-overlay.minimized {
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+#gesture-control-overlay video {
+  display: none;
+}
+
+#gesture-control-overlay canvas {
+  width: 100%;
+  height: 150px;
+  border-radius: 8px;
+  transform: scaleX(-1); /* 镜像 */
+  background: #000;
+}
+
+.status-badge {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: white;
+  background: #95a5a6;
+  font-size: 12px;
+  display: inline-block;
+}
+.status-up { background: #2ecc71; }
+.status-down { background: #e74c3c; }
